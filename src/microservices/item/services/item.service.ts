@@ -66,16 +66,21 @@ export class ItemService {
 
         const newItem = new Item();
         newItem.id = id;
-        newItem.name = body.name || itemToUpdate.name;
-        newItem.price = body.price || itemToUpdate.price;
-        newItem.quantity = body.quantity || itemToUpdate.quantity;
+        // ?? and not ||, so a price or quantity of 0 is kept.
+        newItem.name = body.name ?? itemToUpdate.name;
+        newItem.price = body.price ?? itemToUpdate.price;
+        newItem.quantity = body.quantity ?? itemToUpdate.quantity;
         newItem.orders = itemToUpdate.orders;
         newItem.shopkeeper = itemToUpdate.shopkeeper;
 
         await this.repo
             .createQueryBuilder()
             .update(Item)
-            .set(itemToUpdate)
+            .set({
+                name: newItem.name,
+                price: newItem.price,
+                quantity: newItem.quantity,
+            })
             .where('id= :id', { id })
             .execute();
 

@@ -1,73 +1,48 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="200" alt="Nest Logo" /></a>
-</p>
+# ShopManager
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A shop backend built with NestJS, TypeORM and PostgreSQL. It tracks stock, takes orders, groups users into teams and totals sales by day, week or month.
 
-  <p align="center">A <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## What it does
 
-## Description
+- **Accounts:** register, log in and log out with JWT auth. Register and login are rate limited.
+- **Roles:** only shopkeepers can add, edit or clear items. Only team admins can change a team.
+- **Orders and stock:** an order and its stock change are saved in one transaction with row locks, so a failed order never loses stock and simultaneous orders cannot oversell.
+- **Sales totals:** a user's order total for a day, week or month.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Run it
 
-## Installation
+You need Node 20, PostgreSQL and Redis.
 
 ```bash
-$ npm install
+npm ci
+cp .env.example .env   # then fill in the blanks
+npm run start:dev
 ```
 
-## Running the app
+The API runs on `http://localhost:3000`, with Swagger docs at `/api`. TypeORM's `synchronize` is on, so tables are created on first start. Use migrations instead before putting real data in it.
+
+## Test it
+
+The tests need a throwaway PostgreSQL database, which they wipe on each run.
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+docker run -d --name shop-test -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=shop_test postgres:16
+npm test
 ```
 
-## Test
+They cover stock when an order is created, grows, shrinks or switches item, plus rollback on failure and orders arriving at the same time.
 
-```bash
-# unit tests
-$ npm run test
+## Endpoints
 
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://kamilmysliwiec.com)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](LICENSE).
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/register`, `/api/login`, `/api/logout` | Accounts |
+| GET | `/api/user`, `/api/all-users` | Current user, all users |
+| GET | `/api/item`, `/api/item/:id` | List items, get one |
+| POST, PUT | `/api/item`, `/api/item/:id` | Add or edit an item (shopkeeper) |
+| PUT | `/api/item/delete/:id` | Set an item's stock to 0 (shopkeeper) |
+| GET, POST | `/api/order` | List or create orders |
+| PUT | `/api/order/:id` | Change an order's quantity or item |
+| GET | `/api/order/team` | Orders from your team |
+| POST | `/api/order/day`, `/week`, `/month` | Your order total for a period |
+| GET, POST, PUT | `/api/team` | Teams |

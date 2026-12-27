@@ -7,8 +7,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Item } from '../../../microservices/item/entity/';
 import { Order } from '../../../microservices/order/entity/';
 import { User } from '../../../microservices/user/entity/';
-import { Repository } from 'typeorm';
-import { ItemService } from '../../item/services/item.service';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { OrderInterface } from '../../../microservices/order/interfaces/';
 import { UserInterface } from '../../../microservices/user/interfaces/';
 import { ItemInterface } from '../../../microservices/item/interfaces/';
@@ -17,76 +16,81 @@ import { customRequest } from '../../../microservices/user/interfaces/';
 @Injectable()
 export class OrderService {
     constructor(
-        // @Inject(forwardRef(() => ItemService))
         @InjectRepository(Order)
         private repo: Repository<Order>,
-        @InjectRepository(Item) private itemRepo: Repository<Item>,
-        private itemService: ItemService,
+        private dataSource: DataSource,
     ) {}
 
     async createOrder(body: OrderInterface, user: User) {
-        const itemDetails = await this.updateItemQuantity(
-            body.item,
-            body.quantity,
-        );
+        // Stock and order change together: if either write fails, both roll back.
+        return await this.dataSource.transaction(async (manager) => {
+            const item = await this.lockItem(
+                manager,
+                this.toItemId(body.item),
+            );
+            this.takeStock(item, body.quantity);
+            await manager.save(Item, item);
 
-        const newOrder = new Order();
-        newOrder.customer = user as User;
-        newOrder.quantity = body.quantity;
-        newOrder.item = itemDetails as Item;
-        newOrder.amount = itemDetails.price * body.quantity;
+            const order = await manager.save(
+                Order,
+                manager.create(Order, {
+                    customer: user,
+                    item,
+                    quantity: body.quantity,
+                    amount: item.price * body.quantity,
+                }),
+            );
 
-        await this.repo
-            .createQueryBuilder()
-            .insert()
-            .into(Order)
-            .values(newOrder)
-            .execute();
-
-        return this.dbObjectToOrder(newOrder);
+            return this.dbObjectToOrder(order);
+        });
     }
 
     async updateOrder(body: OrderInterface, id: string) {
-        const orderToUpdate = await this.repo
-            .createQueryBuilder('order')
-            .leftJoinAndSelect('order.item', 'item.id')
-            .leftJoinAndSelect('order.customer', 'user.id')
-            .where('order.id = :id', { id })
-            .getOne();
+        return await this.dataSource.transaction(async (manager) => {
+            // Lock only the order row. Postgres refuses to lock the
+            // nullable side of the left joins. The alias is 'o' because
+            // 'order' is a reserved word in FOR UPDATE OF.
+            const order = await manager
+                .createQueryBuilder(Order, 'o')
+                .setLock('pessimistic_write', undefined, ['o'])
+                .leftJoinAndSelect('o.item', 'item')
+                .leftJoinAndSelect('o.customer', 'customer')
+                .where('o.id = :id', { id })
+                .getOne();
 
-        if (!orderToUpdate)
-            throw new NotFoundException('No such order');
+            if (!order) throw new NotFoundException('No such order');
 
-        if (body.item) {
-            const item = await this.itemService.getItemById(
-                body.item.toString(),
-            );
-            if (!item)
-                throw new BadRequestException(
-                    "The given item doesn't exist",
+            const oldItemId = order.item.id;
+            const newItemId = body.item
+                ? this.toItemId(body.item)
+                : oldItemId;
+            const newQuantity = body.quantity ?? order.quantity;
+
+            // Always lock items in the same order, so two updates that swap
+            // the same pair of items cannot deadlock.
+            const items = new Map<string, Item>();
+            for (const itemId of [
+                ...new Set([oldItemId, newItemId]),
+            ].sort()) {
+                items.set(
+                    itemId,
+                    await this.lockItem(manager, itemId),
                 );
+            }
 
-            orderToUpdate.item = item as Item;
-        }
+            // Give back what the order already held, then take the new amount.
+            // Changing 5 to 6 therefore removes 1 from stock, not 6.
+            items.get(oldItemId).quantity += order.quantity;
+            this.takeStock(items.get(newItemId), newQuantity);
+            await manager.save(Item, [...items.values()]);
 
-        if (body.quantity) {
-            const itemDetails = await this.updateItemQuantity(
-                orderToUpdate.item.id,
-                body.quantity,
-            );
-            orderToUpdate.quantity = body.quantity;
-            orderToUpdate.item = itemDetails as Item;
-            orderToUpdate.amount = itemDetails.price * body.quantity;
-        }
+            order.item = items.get(newItemId);
+            order.quantity = newQuantity;
+            order.amount = order.item.price * newQuantity;
+            await manager.save(Order, order);
 
-        await this.repo
-            .createQueryBuilder()
-            .update(Order)
-            .set(orderToUpdate)
-            .where('id = :id', { id })
-            .execute();
-
-        return this.dbObjectToOrder(orderToUpdate);
+            return this.dbObjectToOrder(order);
+        });
     }
 
     async getAllOrders() {
@@ -205,28 +209,29 @@ export class OrderService {
         return { totalAmount, order };
     }
 
-    private async updateItemQuantity(id, quantity) {
-        const itemDetails = await this.itemRepo.findOneBy({
-            id,
+    private toItemId(item: OrderInterface['item']): string {
+        return typeof item === 'string' ? item : item.id;
+    }
+
+    private async lockItem(manager: EntityManager, id: string) {
+        const item = await manager.findOne(Item, {
+            where: { id },
+            lock: { mode: 'pessimistic_write' },
         });
-        if (!itemDetails)
-            throw new NotFoundException('Item not found');
+        if (!item) throw new NotFoundException('Item not found');
+        return item;
+    }
 
-        if (quantity > itemDetails.quantity)
+    private takeStock(item: Item, quantity: number) {
+        if (!Number.isInteger(quantity) || quantity <= 0)
             throw new BadRequestException(
-                'Requested quantity exceeds available stock try with a small amount',
+                'Quantity must be a whole number above zero',
             );
-
-        // itemDetails.orders = [...itemDetails.orders, id];
-
-        itemDetails.quantity = itemDetails.quantity - quantity;
-        await this.itemRepo
-            .createQueryBuilder()
-            .update(Item)
-            .set(itemDetails)
-            .where('id= :id', { id })
-            .execute();
-        return itemDetails;
+        if (quantity > item.quantity)
+            throw new BadRequestException(
+                'Requested quantity exceeds available stock',
+            );
+        item.quantity -= quantity;
     }
 
     private mapOrdersResponse(orders: Order[]) {

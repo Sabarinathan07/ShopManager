@@ -1,7 +1,7 @@
 {
   "name": "cheta-shop-nest",
   "version": "0.0.1",
-  "description": "",
+  "description": "Shop backend: stock, orders, teams and sales totals",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
@@ -80,6 +80,9 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^src/(.*)$": "<rootDir>/$1"
+    }
   }
 }

@@ -24,7 +24,10 @@ export class OrderInterceptor implements NestInterceptor {
         }
 
         if (handler === 'updateOrder') {
-            errors = this.orderValidator.validateUpdateOrder(req);
+            errors = [
+                ...this.orderValidator.validateOrderUUID(req),
+                ...this.orderValidator.validateUpdateOrder(req),
+            ];
         }
 
         if (handler === 'getAmount') {
@@ -32,9 +35,6 @@ export class OrderInterceptor implements NestInterceptor {
                 this.orderValidator.validateGetAmountRequest(req);
         }
 
-        if (handler === 'updateOrder') {
-            errors = this.orderValidator.validateOrderUUID(req);
-        }
         if (errors.length > 0) {
             throw new BadRequestException(errors);
         }
